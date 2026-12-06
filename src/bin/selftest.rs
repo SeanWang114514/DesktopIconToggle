@@ -62,33 +62,25 @@ fn main() {
     }
 
     let original_cfg = fs::read_to_string(settings::config_path()).ok();
-    if settings::set_silent(true).0 && !settings::silent_enabled() {
-        failures += 1;
-        println!("FAIL silent config write");
-    }
     if let Some(text) = original_cfg {
         let _ = fs::write(settings::config_path(), text);
     } else {
         let _ = fs::remove_file(settings::config_path());
     }
 
-    let was_enabled = settings::autostart_enabled();
-    if was_enabled {
-        println!("SKIP autostart test: entry already exists");
-    } else if settings::set_autostart(true, false).0 && settings::autostart_enabled() {
-        if settings::set_autostart(true, true).0 && settings::autostart_enabled() {
-            let (ok, msg) = settings::set_autostart(false, true);
-            if !ok || settings::autostart_enabled() {
-                failures += 1;
-                println!("FAIL autostart cleanup: {msg}");
-            }
-        } else {
+    let _ = settings::set_autostart(false);
+    if settings::set_autostart(true).0
+        && settings::autostart_enabled()
+        && settings::load_autostart_state()
+    {
+        let (ok, msg) = settings::set_autostart(false);
+        if !ok || settings::autostart_enabled() || settings::load_autostart_state() {
             failures += 1;
-            println!("FAIL silent autostart");
+            println!("FAIL autostart cleanup: {msg}");
         }
     } else {
         failures += 1;
-        println!("FAIL normal autostart");
+        println!("FAIL silent autostart or persistence");
     }
 
     // Real forced-kill test: hide icons, start a dummy parent, let watchdog wait,

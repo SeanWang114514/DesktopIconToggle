@@ -25,8 +25,7 @@ use desktop_icon_toggle_lite::win::{
 
 const ID_TOGGLE: u32 = 1;
 const ID_AUTOSTART: u32 = 2;
-const ID_SILENT: u32 = 3;
-const ID_EXIT: u32 = 4;
+const ID_EXIT: u32 = 3;
 
 const WM_APP_TOGGLE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 
@@ -77,10 +76,10 @@ fn main() {
     }
 
     settings::log(&format!(
-        "main start pid={} admin={} silent={}",
+        "main start pid={} admin={} autostart={}",
         std::process::id(),
         is_admin(),
-        settings::silent_enabled()
+        settings::autostart_enabled()
     ));
     watchdog::spawn(unsafe { GetCurrentProcessId() });
     desktop::restore_with_retry();
@@ -214,7 +213,6 @@ unsafe extern "system" fn ctl_wndproc(
             if loword(lparam) == 0x0205 {
                 let visible = desktop::icons_visible();
                 let auto = settings::autostart_enabled();
-                let silent = settings::silent_enabled();
                 let items = [
                     (
                         ID_TOGGLE,
@@ -223,7 +221,6 @@ unsafe extern "system" fn ctl_wndproc(
                     ),
                     (0, false, ""),
                     (ID_AUTOSTART, auto, "开机自启动"),
-                    (ID_SILENT, silent, "静默启动"),
                     (0, false, ""),
                     (ID_EXIT, false, "退出"),
                 ];
@@ -232,13 +229,7 @@ unsafe extern "system" fn ctl_wndproc(
                         desktop::toggle_icons();
                     }
                     ID_AUTOSTART => {
-                        let silent = settings::silent_enabled();
-                        let (ok, text) =
-                            settings::set_autostart(!settings::autostart_enabled(), silent);
-                        message_box(&text, "DesktopIconToggle", if ok { 0x40 } else { 0x10 });
-                    }
-                    ID_SILENT => {
-                        let (ok, text) = settings::set_silent(!settings::silent_enabled());
+                        let (ok, text) = settings::set_autostart(!settings::autostart_enabled());
                         message_box(&text, "DesktopIconToggle", if ok { 0x40 } else { 0x10 });
                     }
                     ID_EXIT => {

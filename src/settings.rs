@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+use winreg::enums::{HKEY_CURRENT_USER, KEY_WRITE};
 use winreg::RegKey;
 
 use crate::win::CREATE_NO_WINDOW;
@@ -74,39 +74,9 @@ fn save_json(value: &Value) -> bool {
     }
 }
 
-pub fn silent_enabled() -> bool {
-    load_json()
-        .get("silent_start")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-}
-
-fn save_silent(enabled: bool) -> bool {
-    let mut value = load_json();
-    if let Some(obj) = value.as_object_mut() {
-        obj.insert("silent_start".to_string(), Value::Bool(enabled));
-        save_json(&value)
-    } else {
-        false
-    }
-}
-
 pub fn launch_command() -> String {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("DesktopIconToggle.exe"));
     format!("\"{}\"", exe.to_string_lossy())
-}
-
-fn run_value_exists() -> bool {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(RUN_KEY, KEY_READ)
-        .and_then(|key| key.get_value::<String, _>(RUN_VALUE))
-        .is_ok()
-}
-
-fn write_run_value() -> std::io::Result<()> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let (key, _) = hkcu.create_subkey(RUN_KEY)?;
-    key.set_value(RUN_VALUE, &launch_command())
 }
 
 fn remove_run_value() {
@@ -134,69 +104,56 @@ fn task_exists() -> bool {
 }
 
 pub fn autostart_enabled() -> bool {
-    run_value_exists() || task_exists()
+    let configured = load_json()
+        .get("autostart_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    configured || task_exists()
 }
 
-pub fn set_autostart(enabled: bool, silent: bool) -> (bool, String) {
+pub fn load_autostart_state() -> bool {
+    load_json()
+        .get("autostart_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn save_autostart_state(enabled: bool) {
+    let mut value = load_json();
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("autostart_enabled".to_string(), Value::Bool(enabled));
+        let _ = save_json(&value);
+    }
+}
+
+pub fn set_autostart(enabled: bool) -> (bool, String) {
     if !enabled {
         remove_run_value();
         let _ = schtasks(&["/Delete", "/F", "/TN", TASK_NAME]);
+        save_autostart_state(false);
         log("autostart disabled");
         return (true, "已关闭开机自启动".to_string());
     }
 
-    if silent {
-        let (ok, output) = schtasks(&[
-            "/Create",
-            "/F",
-            "/SC",
-            "ONLOGON",
-            "/RL",
-            "HIGHEST",
-            "/TN",
-            TASK_NAME,
-            "/TR",
-            &launch_command(),
-        ]);
-        if ok {
-            remove_run_value();
-            log("autostart enabled: silent task");
-            return (true, "已开启开机自启动（静默模式）".to_string());
-        }
-        log(&format!("silent task failed: {output}"));
-        if write_run_value().is_ok() {
-            return (
-                true,
-                "静默任务创建失败，已改用普通自启（启动时会请求管理员权限）".to_string(),
-            );
-        }
-        return (false, format!("设置开机自启动失败: {output}"));
+    let (ok, output) = schtasks(&[
+        "/Create",
+        "/F",
+        "/SC",
+        "ONLOGON",
+        "/RL",
+        "HIGHEST",
+        "/TN",
+        TASK_NAME,
+        "/TR",
+        &launch_command(),
+    ]);
+    if ok {
+        remove_run_value();
+        save_autostart_state(true);
+        log("autostart enabled: silent task");
+        return (true, "已开启开机自启动（静默启动）".to_string());
     }
-
-    let _ = schtasks(&["/Delete", "/F", "/TN", TASK_NAME]);
-    match write_run_value() {
-        Ok(()) => {
-            log("autostart enabled: run key");
-            (true, "已开启开机自启动".to_string())
-        }
-        Err(err) => (false, format!("设置开机自启动失败: {err}")),
-    }
-}
-
-pub fn set_silent(enabled: bool) -> (bool, String) {
-    if !save_silent(enabled) {
-        return (false, "保存静默启动设置失败".to_string());
-    }
-    log(&format!("silent start={enabled}"));
-    if autostart_enabled() {
-        return set_autostart(true, enabled);
-    }
-    (
-        true,
-        if enabled {
-            "已开启静默启动（开启开机自启动后生效）".to_string()
-        } else {
-            "已关闭静默启动".to_string()
-        },
-    )
+    save_autostart_state(false);
+    log(&format!("silent autostart failed: {output}"));
+    (false, format!("设置开机自启动失败: {output}"))
 }

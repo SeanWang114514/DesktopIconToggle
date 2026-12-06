@@ -6,7 +6,7 @@
 
 GitHub Release：
 
-- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.2.0
+- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.3.0
 
 下载后把 `DesktopIconToggle.exe` 和 `DesktopIconToggleWatchdog.exe` 放在同一目录，运行前者。
 
@@ -15,12 +15,12 @@ GitHub Release：
 - 托盘图标常驻后台
 - 右键托盘菜单：
   - 隐藏图标 / 显示图标（按当前状态动态显示）
-  - 开机自启动（普通模式）
-  - 静默启动（登录计划任务，最高权限，不弹 UAC）
+  - 开机自启动（开启即静默启动：登录计划任务，最高权限，不弹 UAC）
   - 退出
 - 双击桌面**空白处**切换图标显隐
 - 双击窗口、桌面图标、任务栏不会触发；只处理 `SysListView32` 桌面且 `LVM_HITTEST` 未命中图标的情况
 - 退出时恢复图标
+- 自启开关状态写入 `dt_config.json` 的 `autostart_enabled`，下次启动继续记住
 - 独立看门狗进程 `DesktopIconToggleWatchdog.exe`：主进程被任务管理器强制结束后，看门狗检测到父进程退出，恢复桌面图标
 
 ## 为什么不会高占用
