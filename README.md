@@ -2,6 +2,14 @@
 
 针对“旧版高占用、无响应、强制结束后图标仍隐藏”重写的极简版。纯 Win32，单 exe，无轮询线程、无径向菜单、无额外运行时。
 
+## 下载
+
+GitHub Release：
+
+- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.2.0
+
+下载后把 `DesktopIconToggle.exe` 和 `DesktopIconToggleWatchdog.exe` 放在同一目录，运行前者。
+
 ## 功能
 
 - 托盘图标常驻后台
