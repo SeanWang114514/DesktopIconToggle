@@ -6,7 +6,7 @@
 
 GitHub Release：
 
-- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.3.2
+- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.3.3
 
 下载后把 `DesktopIconToggle.exe` 和 `DesktopIconToggleWatchdog.exe` 放在同一目录，运行前者。
 
@@ -22,13 +22,17 @@ GitHub Release：
 - 退出时恢复图标
 - 自启开关状态写入 `dt_config.json` 的 `autostart_enabled`，下次启动继续记住
 - 鼠标闲置 10 秒自动隐藏：默认开启，可在托盘菜单开关，状态写入 `auto_hide_idle`
+  - 只在**桌面为前台窗口**时触发；有窗口/全屏应用在前台时不会隐藏
+  - 由该功能自动隐藏的图标，鼠标一动立即恢复显示（手动隐藏的不会自动恢复）
+- v0.3.3：自动隐藏增加前台判断与鼠标唤醒；手动切换后重置闲置计时
 - 独立看门狗进程 `DesktopIconToggleWatchdog.exe`：主进程被任务管理器强制结束后，看门狗检测到父进程退出，恢复桌面图标
 - v0.3.1：PID 记录 + 卡死实例检测；再次打开时若发现旧实例卡死或无响应，会自动终止旧实例并启动新的托盘实例，不再只弹“已在运行”
 
 ## 为什么不会高占用
 
 - 没有 50ms 定时器或后台轮询
-- 没有鼠标移动处理
+- 鼠标钩子只做轻量判断：闲置计时、自动隐藏后的唤醒、左键按下时的桌面空白命中
+- 闲置检查每 500ms 一次，且仅在开启自动隐藏时执行
 - 桌面命中检测只在左键按下时执行一次
 - 看门狗使用 `WaitForSingleObject` 阻塞等待，空闲 CPU 接近 0
 

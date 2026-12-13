@@ -41,6 +41,8 @@ struct AppState {
     hook: isize,
     last_click: Option<(Instant, i32, i32)>,
     last_mouse: Instant,
+    last_pos: Option<(i32, i32)>,
+    auto_hidden: bool,
 }
 
 unsafe impl Send for AppState {}
@@ -156,6 +158,8 @@ fn main() {
         hook: 0,
         last_click: None,
         last_mouse: Instant::now(),
+        last_pos: desktop::cursor_pos(),
+        auto_hidden: false,
     }));
 
     let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL as i32, Some(mouse_hook), null_mut(), 0) };
@@ -213,17 +217,43 @@ fn start_idle_watcher() {
     std::thread::spawn(|| {
         loop {
             std::thread::sleep(Duration::from_millis(500));
+            let pos = desktop::cursor_pos();
+            let (idle, moved, auto_hidden) = match state().lock() {
+                Ok(mut state) => {
+                    let moved = match pos {
+                        Some(pos) if state.last_pos != Some(pos) => {
+                            state.last_pos = Some(pos);
+                            state.last_mouse = Instant::now();
+                            true
+                        }
+                        _ => false,
+                    };
+                    (
+                        state.last_mouse.elapsed().as_millis() as u64,
+                        moved,
+                        state.auto_hidden,
+                    )
+                }
+                Err(_) => continue,
+            };
+            if moved && auto_hidden && desktop::set_icons_visible(true) {
+                if let Ok(mut state) = state().lock() {
+                    state.auto_hidden = false;
+                }
+                settings::log("auto-show icons on cursor move");
+            }
             if !settings::auto_hide_enabled() {
                 continue;
             }
-            let idle = state()
-                .lock()
-                .ok()
-                .map(|s| s.last_mouse.elapsed().as_millis() as u64)
-                .unwrap_or(0);
-            if idle >= IDLE_HIDE_MS && desktop::icons_visible() {
-                desktop::set_icons_visible(false);
-                settings::log("auto-hide icons after 10s idle");
+            if idle >= IDLE_HIDE_MS
+                && desktop::is_desktop_foreground()
+                && desktop::icons_visible()
+                && desktop::set_icons_visible(false)
+            {
+                if let Ok(mut state) = state().lock() {
+                    state.auto_hidden = true;
+                }
+                settings::log("auto-hide icons after 10s idle on desktop");
             }
         }
     });
@@ -311,19 +341,27 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
         return CallNextHookEx(null_mut(), code, wparam, lparam);
     }
     let info = &*(lparam as *const MSLLHOOKSTRUCT);
-    let injected = (info.flags & LLMHF_INJECTED) != 0;
     let message = wparam as u32;
-    if !injected
-        && matches!(
-            message,
-            0x0200 | 0x0201 | 0x0202 | 0x0204 | 0x0205 | 0x020A | 0x020B
-        )
-    {
-        if let Ok(mut state) = state().lock() {
-            state.last_mouse = Instant::now();
+    if matches!(
+        message,
+        0x0200 | 0x0201 | 0x0202 | 0x0204 | 0x0205 | 0x020A | 0x020B
+    ) {
+        let wake = match state().lock() {
+            Ok(mut state) => {
+                state.last_mouse = Instant::now();
+                state.last_pos = Some((info.pt.x, info.pt.y));
+                state.auto_hidden
+            }
+            Err(_) => false,
+        };
+        if wake && desktop::set_icons_visible(true) {
+            if let Ok(mut state) = state().lock() {
+                state.auto_hidden = false;
+            }
+            settings::log("auto-show icons on mouse activity");
         }
     }
-    if !injected && message == WM_LBUTTONDOWN {
+    if (info.flags & LLMHF_INJECTED) == 0 && message == WM_LBUTTONDOWN {
         let x = info.pt.x;
         let y = info.pt.y;
         let blank = desktop::is_blank_at(x, y);
@@ -376,12 +414,16 @@ unsafe extern "system" fn ctl_wndproc(
                     ),
                     (0, false, ""),
                     (ID_AUTOSTART, auto, "开机自启动"),
-                    (ID_AUTO_HIDE, auto_hide, "闲置10秒自动隐藏"),
+                    (ID_AUTO_HIDE, auto_hide, "闲置10秒自动隐藏（仅桌面）"),
                     (0, false, ""),
                     (ID_EXIT, false, "退出"),
                 ];
                 match show_menu(hwnd, &items) {
                     ID_TOGGLE => {
+                        if let Ok(mut state) = state().lock() {
+                            state.auto_hidden = false;
+                            state.last_mouse = Instant::now();
+                        }
                         desktop::toggle_icons();
                     }
                     ID_AUTOSTART => {
@@ -390,6 +432,14 @@ unsafe extern "system" fn ctl_wndproc(
                     }
                     ID_AUTO_HIDE => {
                         let (ok, text) = settings::set_auto_hide(!settings::auto_hide_enabled());
+                        if ok && !settings::auto_hide_enabled() {
+                            if let Ok(mut state) = state().lock() {
+                                if state.auto_hidden {
+                                    let _ = desktop::set_icons_visible(true);
+                                    state.auto_hidden = false;
+                                }
+                            }
+                        }
                         message_box(&text, "DesktopIconToggle", if ok { 0x40 } else { 0x10 });
                     }
                     ID_EXIT => {
@@ -402,6 +452,10 @@ unsafe extern "system" fn ctl_wndproc(
             0
         }
         WM_APP_TOGGLE => {
+            if let Ok(mut state) = state().lock() {
+                state.auto_hidden = false;
+                state.last_mouse = Instant::now();
+            }
             let new_hidden = desktop::toggle_icons();
             settings::log(&format!("double-click toggle hidden={new_hidden}"));
             0

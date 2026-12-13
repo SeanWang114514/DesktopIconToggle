@@ -14,9 +14,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetWindowRect,
-    GetWindowThreadProcessId, IsWindowVisible, SendMessageTimeoutW, ShowWindow, WindowFromPoint,
-    SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SendMessageTimeoutW, ShowWindow,
+    WindowFromPoint, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
 };
 
 use crate::win::wstr;
@@ -94,6 +94,25 @@ pub fn find_desktop_listview() -> HWND {
 pub fn icons_visible() -> bool {
     let list = find_desktop_listview();
     !list.is_null() && unsafe { IsWindowVisible(list) != 0 }
+}
+
+pub fn is_desktop_foreground() -> bool {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() {
+        return false;
+    }
+    matches!(
+        class_name(hwnd).as_str(),
+        "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32"
+    )
+}
+
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    let mut pt = POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut pt) } == 0 {
+        return None;
+    }
+    Some((pt.x, pt.y))
 }
 
 pub fn set_icons_visible(visible: bool) -> bool {
