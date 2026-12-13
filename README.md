@@ -6,7 +6,7 @@
 
 GitHub Release：
 
-- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.3.1
+- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.3.2
 
 下载后把 `DesktopIconToggle.exe` 和 `DesktopIconToggleWatchdog.exe` 放在同一目录，运行前者。
 
@@ -21,6 +21,7 @@ GitHub Release：
 - 双击窗口、桌面图标、任务栏不会触发；只处理 `SysListView32` 桌面且 `LVM_HITTEST` 未命中图标的情况
 - 退出时恢复图标
 - 自启开关状态写入 `dt_config.json` 的 `autostart_enabled`，下次启动继续记住
+- 鼠标闲置 10 秒自动隐藏：默认开启，可在托盘菜单开关，状态写入 `auto_hide_idle`
 - 独立看门狗进程 `DesktopIconToggleWatchdog.exe`：主进程被任务管理器强制结束后，看门狗检测到父进程退出，恢复桌面图标
 - v0.3.1：PID 记录 + 卡死实例检测；再次打开时若发现旧实例卡死或无响应，会自动终止旧实例并启动新的托盘实例，不再只弹“已在运行”
 

@@ -118,6 +118,34 @@ pub fn load_autostart_state() -> bool {
         .unwrap_or(false)
 }
 
+pub fn auto_hide_enabled() -> bool {
+    load_json()
+        .get("auto_hide_idle")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+pub fn set_auto_hide(enabled: bool) -> (bool, String) {
+    let mut value = load_json();
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("auto_hide_idle".to_string(), Value::Bool(enabled));
+        if !save_json(&value) {
+            return (false, "保存自动隐藏设置失败".to_string());
+        }
+        log(&format!("auto hide idle={enabled}"));
+        (
+            true,
+            if enabled {
+                "已开启闲置10秒自动隐藏".to_string()
+            } else {
+                "已关闭闲置10秒自动隐藏".to_string()
+            },
+        )
+    } else {
+        (false, "保存自动隐藏设置失败".to_string())
+    }
+}
+
 fn save_autostart_state(enabled: bool) {
     let mut value = load_json();
     if let Some(obj) = value.as_object_mut() {

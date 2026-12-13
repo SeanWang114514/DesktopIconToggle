@@ -28,7 +28,9 @@ use desktop_icon_toggle_lite::win::{
 
 const ID_TOGGLE: u32 = 1;
 const ID_AUTOSTART: u32 = 2;
-const ID_EXIT: u32 = 3;
+const ID_AUTO_HIDE: u32 = 3;
+const ID_EXIT: u32 = 4;
+const IDLE_HIDE_MS: u64 = 10_000;
 
 const WM_APP_TOGGLE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 const TRAY: &str = "双击桌面空白显隐图标 · 右键托盘设置";
@@ -38,6 +40,7 @@ struct AppState {
     hicon: HANDLE,
     hook: isize,
     last_click: Option<(Instant, i32, i32)>,
+    last_mouse: Instant,
 }
 
 unsafe impl Send for AppState {}
@@ -152,6 +155,7 @@ fn main() {
         hicon,
         hook: 0,
         last_click: None,
+        last_mouse: Instant::now(),
     }));
 
     let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL as i32, Some(mouse_hook), null_mut(), 0) };
@@ -168,6 +172,7 @@ fn main() {
         settings::log("tray add failed");
     }
     start_tray_refresh(ctl, hicon);
+    start_idle_watcher();
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
@@ -201,6 +206,26 @@ fn start_tray_refresh(hwnd: HWND, icon: HANDLE) {
             }
         }
         settings::log("tray refresh failed after retries");
+    });
+}
+
+fn start_idle_watcher() {
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            if !settings::auto_hide_enabled() {
+                continue;
+            }
+            let idle = state()
+                .lock()
+                .ok()
+                .map(|s| s.last_mouse.elapsed().as_millis() as u64)
+                .unwrap_or(0);
+            if idle >= IDLE_HIDE_MS && desktop::icons_visible() {
+                desktop::set_icons_visible(false);
+                settings::log("auto-hide icons after 10s idle");
+            }
+        }
     });
 }
 
@@ -287,7 +312,18 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
     }
     let info = &*(lparam as *const MSLLHOOKSTRUCT);
     let injected = (info.flags & LLMHF_INJECTED) != 0;
-    if !injected && wparam as u32 == WM_LBUTTONDOWN {
+    let message = wparam as u32;
+    if !injected
+        && matches!(
+            message,
+            0x0200 | 0x0201 | 0x0202 | 0x0204 | 0x0205 | 0x020A | 0x020B
+        )
+    {
+        if let Ok(mut state) = state().lock() {
+            state.last_mouse = Instant::now();
+        }
+    }
+    if !injected && message == WM_LBUTTONDOWN {
         let x = info.pt.x;
         let y = info.pt.y;
         let blank = desktop::is_blank_at(x, y);
@@ -331,6 +367,7 @@ unsafe extern "system" fn ctl_wndproc(
             if loword(lparam) == 0x0205 {
                 let visible = desktop::icons_visible();
                 let auto = settings::autostart_enabled();
+                let auto_hide = settings::auto_hide_enabled();
                 let items = [
                     (
                         ID_TOGGLE,
@@ -339,6 +376,7 @@ unsafe extern "system" fn ctl_wndproc(
                     ),
                     (0, false, ""),
                     (ID_AUTOSTART, auto, "开机自启动"),
+                    (ID_AUTO_HIDE, auto_hide, "闲置10秒自动隐藏"),
                     (0, false, ""),
                     (ID_EXIT, false, "退出"),
                 ];
@@ -348,6 +386,10 @@ unsafe extern "system" fn ctl_wndproc(
                     }
                     ID_AUTOSTART => {
                         let (ok, text) = settings::set_autostart(!settings::autostart_enabled());
+                        message_box(&text, "DesktopIconToggle", if ok { 0x40 } else { 0x10 });
+                    }
+                    ID_AUTO_HIDE => {
+                        let (ok, text) = settings::set_auto_hide(!settings::auto_hide_enabled());
                         message_box(&text, "DesktopIconToggle", if ok { 0x40 } else { 0x10 });
                     }
                     ID_EXIT => {

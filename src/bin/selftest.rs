@@ -62,6 +62,15 @@ fn main() {
     }
 
     let original_cfg = fs::read_to_string(settings::config_path()).ok();
+    let original_auto_hide = settings::auto_hide_enabled();
+    let target_auto_hide = !original_auto_hide;
+    if !settings::set_auto_hide(target_auto_hide).0
+        || settings::auto_hide_enabled() != target_auto_hide
+    {
+        failures += 1;
+        println!("FAIL auto-hide persistence");
+    }
+    let _ = settings::set_auto_hide(original_auto_hide);
     if let Some(text) = original_cfg {
         let _ = fs::write(settings::config_path(), text);
     } else {
