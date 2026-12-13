@@ -5,7 +5,7 @@ use windows_sys::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, POINT, WPAR
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     ExtractIconExW, ShellExecuteW, Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON, NIF_MESSAGE,
-    NIF_TIP, NIM_ADD, NIM_DELETE,
+    NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, FindWindowW, GetClassNameW, GetCursorPos,
@@ -98,6 +98,19 @@ pub fn add_tray(hwnd: HWND, icon: HANDLE, tip: &str) -> bool {
     let count = tip.len().min(127);
     nid.szTip[..count].copy_from_slice(&tip[..count]);
     unsafe { Shell_NotifyIconW(NIM_ADD, &mut nid) != 0 }
+}
+
+pub fn refresh_tray(hwnd: HWND, icon: HANDLE, tip: &str) -> bool {
+    let mut nid = NOTIFYICONDATAW::default();
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = hwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_ICON | NIF_TIP;
+    nid.hIcon = icon;
+    let tip = wstr(tip);
+    let count = tip.len().min(127);
+    nid.szTip[..count].copy_from_slice(&tip[..count]);
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &mut nid) != 0 }
 }
 
 pub fn remove_tray(hwnd: HWND) {

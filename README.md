@@ -6,7 +6,7 @@
 
 GitHub Release：
 
-- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.3.0
+- https://github.com/SeanWang114514/DesktopIconToggle/releases/tag/v0.3.1
 
 下载后把 `DesktopIconToggle.exe` 和 `DesktopIconToggleWatchdog.exe` 放在同一目录，运行前者。
 

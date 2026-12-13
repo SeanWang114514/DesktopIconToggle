@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+use std::os::windows::process::CommandExt;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -7,20 +8,22 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
 };
-use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcessId, OpenProcess, TerminateProcess,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     PostQuitMessage, RegisterClassExW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL, WNDCLASSEXW, LLMHF_INJECTED, WM_CLOSE, WM_DESTROY,
-    WM_LBUTTONDOWN, WM_NCCREATE,
+    GetWindowThreadProcessId, SendMessageTimeoutW, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL, WNDCLASSEXW,
+    LLMHF_INJECTED, SMTO_ABORTIFHUNG, WM_CLOSE, WM_DESTROY, WM_LBUTTONDOWN, WM_NCCREATE, WM_NULL,
 };
 
 use desktop_icon_toggle_lite::desktop;
 use desktop_icon_toggle_lite::settings;
 use desktop_icon_toggle_lite::watchdog;
 use desktop_icon_toggle_lite::win::{
-    add_tray, extract_small_icon, hinstance, is_admin, loword, message_box, remove_tray,
-    self_elevate, show_menu, wstr, WM_TRAY,
+    add_tray, extract_small_icon, hinstance, is_admin, loword, message_box, refresh_tray,
+    remove_tray, self_elevate, show_menu, wstr, CREATE_NO_WINDOW, WM_TRAY,
 };
 
 const ID_TOGGLE: u32 = 1;
@@ -28,6 +31,7 @@ const ID_AUTOSTART: u32 = 2;
 const ID_EXIT: u32 = 3;
 
 const WM_APP_TOGGLE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+const TRAY: &str = "双击桌面空白显隐图标 · 右键托盘设置";
 
 struct AppState {
     ctl: HWND,
@@ -59,21 +63,37 @@ fn main() {
     }
 
     let mutex_name = wstr("DToggleSingleLite");
-    let mutex = unsafe { CreateMutexW(null(), 1, mutex_name.as_ptr()) };
+    let mut mutex = unsafe { CreateMutexW(null(), 1, mutex_name.as_ptr()) };
     if mutex.is_null() {
         return;
     }
     if unsafe { GetLastError() } == 183 {
-        message_box(
-            "桌面图标切换已经在运行中（看屏幕右下角托盘图标）",
-            "提示",
-            0x40,
-        );
-        unsafe {
-            let _ = CloseHandle(mutex);
+        let pid = read_instance_pid()
+            .or_else(find_window_pid)
+            .or_else(find_main_pid_by_name);
+        if pid.map(instance_unresponsive).unwrap_or(true) {
+            if let Some(pid) = pid {
+                settings::log(&format!("stalled instance detected, terminating pid={pid}"));
+                terminate_process(pid);
+            }
+            unsafe {
+                let _ = CloseHandle(mutex);
+            }
+            std::thread::sleep(Duration::from_millis(900));
+            mutex = unsafe { CreateMutexW(null(), 1, mutex_name.as_ptr()) };
+            if mutex.is_null() || unsafe { GetLastError() } == 183 {
+                desktop::restore_with_retry();
+                return;
+            }
+        } else {
+            settings::log("another instance is responsive; exiting");
+            unsafe {
+                let _ = CloseHandle(mutex);
+            }
+            return;
         }
-        return;
     }
+    write_instance_pid(unsafe { GetCurrentProcessId() });
 
     settings::log(&format!(
         "main start pid={} admin={} autostart={}",
@@ -144,9 +164,10 @@ fn main() {
         }
     }
 
-    if !add_tray(ctl, hicon, "双击桌面空白显隐图标 · 右键托盘设置") {
+    if !add_tray(ctl, hicon, TRAY) {
         settings::log("tray add failed");
     }
+    start_tray_refresh(ctl, hicon);
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
@@ -157,9 +178,106 @@ fn main() {
     }
 
     desktop::restore_with_retry();
+    let _ = std::fs::remove_file(pid_path());
     settings::log("main exit");
     unsafe {
         let _ = CloseHandle(mutex);
+    }
+}
+
+fn pid_path() -> std::path::PathBuf {
+    settings::exe_dir().join("dt_instance.pid")
+}
+
+fn start_tray_refresh(hwnd: HWND, icon: HANDLE) {
+    let hwnd = hwnd as isize;
+    let icon = icon as isize;
+    std::thread::spawn(move || {
+        for delay in [300, 1000, 3000] {
+            std::thread::sleep(Duration::from_millis(delay));
+            if refresh_tray(hwnd as HWND, icon as HANDLE, TRAY) {
+                settings::log(&format!("tray refresh ok after {delay}ms"));
+                return;
+            }
+        }
+        settings::log("tray refresh failed after retries");
+    });
+}
+
+fn read_instance_pid() -> Option<u32> {
+    std::fs::read_to_string(pid_path()).ok()?.trim().parse().ok()
+}
+
+fn find_window_pid() -> Option<u32> {
+    let hwnd = desktop_icon_toggle_lite::win::find_window("DesktopIconToggleMain");
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    (pid != 0).then_some(pid)
+}
+
+fn find_main_pid_by_name() -> Option<u32> {
+    let name = std::env::current_exe().ok()?.file_name()?.to_string_lossy().to_string();
+    let output = std::process::Command::new("tasklist.exe")
+        .args(["/FI", &format!("IMAGENAME eq {name}"), "/FO", "CSV", "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines() {
+        let line = line.trim();
+        if !line.starts_with('"') {
+            continue;
+        }
+        let pid = line.split(',').next()?.trim_matches('"');
+        if let Ok(pid) = pid.parse() {
+            return Some(pid);
+        }
+    }
+    None
+}
+
+fn write_instance_pid(pid: u32) {
+    let _ = std::fs::write(pid_path(), pid.to_string());
+}
+
+fn terminate_process(pid: u32) {
+    unsafe {
+        let process = OpenProcess(0x0001, 0, pid);
+        if !process.is_null() {
+            let _ = TerminateProcess(process, 1);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+fn instance_unresponsive(pid: u32) -> bool {
+    let hwnd = desktop_icon_toggle_lite::win::find_window("DesktopIconToggleMain");
+    if hwnd.is_null() {
+        return true;
+    }
+    let mut owner = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut owner);
+    }
+    if owner != pid {
+        return true;
+    }
+    let mut result = 0usize;
+    unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_NULL,
+            0,
+            0,
+            SMTO_ABORTIFHUNG,
+            800,
+            &mut result,
+        ) == 0
     }
 }
 
