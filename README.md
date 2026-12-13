@@ -22,6 +22,7 @@ GitHub Release：
 - 退出时恢复图标
 - 自启开关状态写入 `dt_config.json` 的 `autostart_enabled`，下次启动继续记住
 - 独立看门狗进程 `DesktopIconToggleWatchdog.exe`：主进程被任务管理器强制结束后，看门狗检测到父进程退出，恢复桌面图标
+- v0.3.1：PID 记录 + 卡死实例检测；再次打开时若发现旧实例卡死或无响应，会自动终止旧实例并启动新的托盘实例，不再只弹“已在运行”
 
 ## 为什么不会高占用
 
