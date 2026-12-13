@@ -2,7 +2,13 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, POINT, WPARAM};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::Shell::{
     ExtractIconExW, ShellExecuteW, Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON, NIF_MESSAGE,
     NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -41,6 +47,34 @@ pub fn class_name(hwnd: HWND) -> String {
 
 pub fn is_admin() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
+}
+
+pub fn is_process_elevated(pid: u32) -> bool {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut token: HANDLE = null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        let _ = windows_sys::Win32::Foundation::CloseHandle(process);
+        if opened == 0 {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION {
+            TokenIsElevated: 0,
+        };
+        let mut size = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut elevation as *mut _ as *mut c_void,
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        );
+        let _ = windows_sys::Win32::Foundation::CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
+    }
 }
 
 pub fn self_elevate() -> bool {

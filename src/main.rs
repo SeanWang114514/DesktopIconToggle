@@ -22,8 +22,8 @@ use desktop_icon_toggle_lite::desktop;
 use desktop_icon_toggle_lite::settings;
 use desktop_icon_toggle_lite::watchdog;
 use desktop_icon_toggle_lite::win::{
-    add_tray, extract_small_icon, hinstance, is_admin, loword, message_box, refresh_tray,
-    remove_tray, self_elevate, show_menu, wstr, CREATE_NO_WINDOW, WM_TRAY,
+    add_tray, extract_small_icon, hinstance, is_admin, is_process_elevated, loword, message_box,
+    refresh_tray, remove_tray, self_elevate, show_menu, wstr, CREATE_NO_WINDOW, WM_TRAY,
 };
 
 const ID_TOGGLE: u32 = 1;
@@ -76,9 +76,16 @@ fn main() {
         let pid = read_instance_pid()
             .or_else(find_window_pid)
             .or_else(find_main_pid_by_name);
-        if pid.map(instance_unresponsive).unwrap_or(true) {
+        let stalled = pid.map(instance_unresponsive).unwrap_or(true);
+        let non_admin_peer = pid
+            .filter(|peer| *peer != unsafe { GetCurrentProcessId() })
+            .map(|peer| is_admin() && !is_process_elevated(peer))
+            .unwrap_or(false);
+        if stalled || non_admin_peer {
             if let Some(pid) = pid {
-                settings::log(&format!("stalled instance detected, terminating pid={pid}"));
+                settings::log(&format!(
+                    "replacing running instance pid={pid} stalled={stalled} non_admin={non_admin_peer}"
+                ));
                 terminate_process(pid);
             }
             unsafe {
