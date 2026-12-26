@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
+    CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
 use windows_sys::Win32::System::Memory::{
@@ -16,13 +16,12 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SendMessageTimeoutW, ShowWindow,
-    WindowFromPoint, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
+    GetParent, WindowFromPoint, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
 };
 
 use crate::win::wstr;
 
 const LVM_HITTEST: u32 = 0x1012;
-const ERROR_TIMEOUT: u32 = 1460;
 
 #[repr(C)]
 struct LvHitTestInfo {
@@ -97,14 +96,16 @@ pub fn icons_visible() -> bool {
 }
 
 pub fn is_desktop_foreground() -> bool {
-    let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.is_null() {
-        return false;
+    foreground_desktop().is_some()
+}
+
+fn foreground_desktop() -> Option<(HWND, HWND)> {
+    let foreground = unsafe { GetForegroundWindow() };
+    if !matches!(class_name(foreground).as_str(), "Progman" | "WorkerW") {
+        return None;
     }
-    matches!(
-        class_name(hwnd).as_str(),
-        "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32"
-    )
+    let list = find_desktop_listview();
+    (!list.is_null()).then_some((foreground, list))
 }
 
 pub fn cursor_pos() -> Option<(i32, i32)> {
@@ -172,17 +173,17 @@ fn blank_hittest(list: HWND, x: i32, y: i32) -> bool {
             bottom: 0,
         };
         if GetWindowRect(list, &mut rect) == 0 {
-            return true;
+            return false;
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(list, &mut pid);
         if pid == 0 {
-            return true;
+            return false;
         }
         let need = std::mem::size_of::<LvHitTestInfo>();
         let mut guard = match REMOTE.lock() {
             Ok(guard) => guard,
-            Err(_) => return true,
+            Err(_) => return false,
         };
         if guard.as_ref().map(|c| c.pid != pid).unwrap_or(false) {
             close_remote(&mut guard);
@@ -194,7 +195,7 @@ fn blank_hittest(list: HWND, x: i32, y: i32) -> bool {
                 pid,
             );
             if process.is_null() {
-                return true;
+                return false;
             }
             let remote = VirtualAllocEx(
                 process,
@@ -205,7 +206,7 @@ fn blank_hittest(list: HWND, x: i32, y: i32) -> bool {
             );
             if remote.is_null() {
                 let _ = CloseHandle(process);
-                return true;
+                return false;
             }
             *guard = Some(RemoteCache {
                 pid,
@@ -234,7 +235,7 @@ fn blank_hittest(list: HWND, x: i32, y: i32) -> bool {
             || written != need
         {
             close_remote(&mut guard);
-            return true;
+            return false;
         }
         let mut result = 0usize;
         let ok = SendMessageTimeoutW(
@@ -246,35 +247,17 @@ fn blank_hittest(list: HWND, x: i32, y: i32) -> bool {
             200,
             &mut result,
         );
-        if ok == 0 {
-            if GetLastError() == ERROR_TIMEOUT {
-                return true;
-            }
-            return false;
-        }
-        (result as i32) < 0
+        ok != 0 && (result as i32) < 0
     }
 }
 
 pub fn is_blank_at(x: i32, y: i32) -> bool {
+    let Some((root, list)) = foreground_desktop() else {
+        return false;
+    };
     let hwnd = unsafe { WindowFromPoint(POINT { x, y }) };
-    if hwnd.is_null() {
+    if hwnd.is_null() || (hwnd != list && hwnd != root && hwnd != unsafe { GetParent(list) }) {
         return false;
     }
-    let class = class_name(hwnd);
-    if class == "SysListView32" {
-        let list = find_desktop_listview();
-        if list.is_null() || hwnd != list {
-            return false;
-        }
-        return blank_hittest(list, x, y);
-    }
-    if class == "Progman" || class == "WorkerW" || class == "SHELLDLL_DefView" {
-        let list = find_desktop_listview();
-        if list.is_null() || unsafe { IsWindowVisible(list) == 0 } {
-            return true;
-        }
-        return blank_hittest(list, x, y);
-    }
-    false
+    blank_hittest(list, x, y)
 }

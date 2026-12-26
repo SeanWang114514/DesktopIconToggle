@@ -459,6 +459,9 @@ unsafe extern "system" fn ctl_wndproc(
             0
         }
         WM_APP_TOGGLE => {
+            if !desktop::is_desktop_foreground() {
+                return 0;
+            }
             if let Ok(mut state) = state().lock() {
                 state.auto_hidden = false;
                 state.last_mouse = Instant::now();
