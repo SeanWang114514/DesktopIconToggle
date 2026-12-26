@@ -16,6 +16,9 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'dist') | Out-Null
     Copy-Item -LiteralPath 'C:\dtoggle-lite-target\release\desktop-icon-toggle-lite.exe' `
         -Destination (Join-Path $PSScriptRoot 'dist\DesktopIconToggle.exe') -Force
+    rustup run 1.99.1-x86_64-pc-windows-gnu cargo build --release --bin watchdog
+    Copy-Item -LiteralPath 'C:\dtoggle-lite-target\release\watchdog.exe' `
+        -Destination (Join-Path $PSScriptRoot 'dist\DesktopIconToggleWatchdog.exe') -Force
     Write-Output 'Built: rust-lite\dist\DesktopIconToggle.exe'
 } finally {
     Pop-Location

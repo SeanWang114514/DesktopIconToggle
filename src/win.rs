@@ -139,12 +139,16 @@ pub fn refresh_tray(hwnd: HWND, icon: HANDLE, tip: &str) -> bool {
     nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     nid.hWnd = hwnd;
     nid.uID = 1;
-    nid.uFlags = NIF_ICON | NIF_TIP;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = icon;
     let tip = wstr(tip);
     let count = tip.len().min(127);
     nid.szTip[..count].copy_from_slice(&tip[..count]);
-    unsafe { Shell_NotifyIconW(NIM_MODIFY, &mut nid) != 0 }
+    unsafe {
+        Shell_NotifyIconW(NIM_MODIFY, &mut nid) != 0
+            || Shell_NotifyIconW(NIM_ADD, &mut nid) != 0
+    }
 }
 
 pub fn remove_tray(hwnd: HWND) {

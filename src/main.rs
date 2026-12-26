@@ -13,9 +13,10 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    PostQuitMessage, RegisterClassExW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    GetWindowThreadProcessId, SendMessageTimeoutW, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL, WNDCLASSEXW,
-    LLMHF_INJECTED, SMTO_ABORTIFHUNG, WM_CLOSE, WM_DESTROY, WM_LBUTTONDOWN, WM_NCCREATE, WM_NULL,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, GetWindowThreadProcessId, SendMessageTimeoutW, MSG,
+    MSLLHOOKSTRUCT, WH_MOUSE_LL, WNDCLASSEXW, LLMHF_INJECTED, SMTO_ABORTIFHUNG, WM_CLOSE,
+    WM_DESTROY, WM_LBUTTONDOWN, WM_NCCREATE, WM_NULL,
 };
 
 use desktop_icon_toggle_lite::desktop;
@@ -33,6 +34,7 @@ const ID_EXIT: u32 = 4;
 const IDLE_HIDE_MS: u64 = 10_000;
 
 const WM_APP_TOGGLE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+const WM_APP_ENSURE_TRAY: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 3;
 const TRAY: &str = "双击桌面空白显隐图标 · 右键托盘设置";
 
 struct AppState {
@@ -48,6 +50,7 @@ struct AppState {
 unsafe impl Send for AppState {}
 
 static STATE: OnceLock<Mutex<AppState>> = OnceLock::new();
+static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 
 fn state() -> &'static Mutex<AppState> {
     STATE.get().expect("state initialized")
@@ -63,8 +66,10 @@ fn main() {
     }
 
     if std::env::var("DT_NO_ADMIN").as_deref() != Ok("1") && !is_admin() {
-        let _ = self_elevate();
-        return;
+        if self_elevate() {
+            return;
+        }
+        settings::log("elevation unavailable; continuing without elevation");
     }
 
     let mutex_name = wstr("DToggleSingleLite");
@@ -99,6 +104,22 @@ fn main() {
             }
         } else {
             settings::log("another instance is responsive; exiting");
+            let hwnd = desktop_icon_toggle_lite::win::find_window("DesktopIconToggleMain");
+            if !hwnd.is_null() {
+                unsafe {
+                    let _ = windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        hwnd,
+                        WM_APP_ENSURE_TRAY,
+                        0,
+                        0,
+                    );
+                }
+            }
+            message_box(
+                "程序已经在运行，请查看任务栏右下角的托盘图标。",
+                "DesktopIconToggle",
+                0x40,
+            );
             unsafe {
                 let _ = CloseHandle(mutex);
             }
@@ -106,6 +127,9 @@ fn main() {
         }
     }
     write_instance_pid(unsafe { GetCurrentProcessId() });
+    let _ = TASKBAR_CREATED.set(unsafe {
+        RegisterWindowMessageW(wstr("TaskbarCreated").as_ptr())
+    });
 
     settings::log(&format!(
         "main start pid={} admin={} autostart={}",
@@ -209,14 +233,20 @@ fn start_tray_refresh(hwnd: HWND, icon: HANDLE) {
     let hwnd = hwnd as isize;
     let icon = icon as isize;
     std::thread::spawn(move || {
-        for delay in [300, 1000, 3000] {
+        for delay in [300, 1000, 3000, 5000, 10000] {
             std::thread::sleep(Duration::from_millis(delay));
             if refresh_tray(hwnd as HWND, icon as HANDLE, TRAY) {
                 settings::log(&format!("tray refresh ok after {delay}ms"));
                 return;
             }
         }
-        settings::log("tray refresh failed after retries");
+        let error = unsafe { GetLastError() };
+        settings::log(&format!("tray refresh failed after retries error={error}"));
+        message_box(
+            "程序已启动，但无法在任务栏托盘创建图标。请重启 Windows 资源管理器后再试。",
+            "DesktopIconToggle",
+            0x30,
+        );
     });
 }
 
@@ -468,6 +498,26 @@ unsafe extern "system" fn ctl_wndproc(
             }
             let new_hidden = desktop::toggle_icons();
             settings::log(&format!("double-click toggle hidden={new_hidden}"));
+            0
+        }
+        WM_APP_ENSURE_TRAY => {
+            let icon = state()
+                .lock()
+                .ok()
+                .map(|state| state.hicon)
+                .unwrap_or(null_mut());
+            if refresh_tray(hwnd, icon, TRAY) {
+                settings::log("tray icon refreshed on relaunch");
+            }
+            0
+        }
+        _ if TASKBAR_CREATED.get().copied() == Some(msg) => {
+            let icon = state()
+                .lock()
+                .ok()
+                .map(|state| state.hicon)
+                .unwrap_or(null_mut());
+            start_tray_refresh(hwnd, icon);
             0
         }
         WM_DESTROY => {
